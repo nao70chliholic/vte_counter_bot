@@ -1,9 +1,11 @@
+
+
 import argparse
 import asyncio
 import csv
 import os
 from collections import defaultdict
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 import discord
 from dotenv import load_dotenv
@@ -20,42 +22,47 @@ CHANNEL_ID = int(CHANNEL_ID_STR) if CHANNEL_ID_STR else None
 intents = discord.Intents.default()
 intents.messages = True
 intents.message_content = True
+intents.members = True # ユーザー情報を取得するために追加
 
 # Discordクライアントを初期化
 client = discord.Client(intents=intents)
 
-async def fetch_messages(channel, days):
-    """指定された期間のメッセージ履歴を取得する"""
+async def fetch_messages(channel, days, keyword=None):
+    """指定された期間のメッセージ履歴を取得し、キーワードでフィルタリングする"""
     messages = []
-    after = datetime.utcnow() - timedelta(days=days)
+    after = datetime.now(timezone.utc) - timedelta(days=days)
     async for message in channel.history(limit=None, after=after):
+        if keyword:
+            if keyword.lower() not in message.content.lower():
+                continue # キーワードが含まれていなければスキップ
         messages.append(message)
     return messages
 
 def count_messages_per_user_per_day(messages):
-    """メッセージを投稿者と日付ごとにカウントする"""
+    """メッセージを投稿者名と日付ごとにカウントする"""
     counts = defaultdict(lambda: defaultdict(int))
     for message in messages:
         date_str = message.created_at.strftime("%Y-%m-%d")
-        counts[message.author.id][date_str] += 1
+        author_name = str(message.author)
+        counts[author_name][date_str] += 1
     return counts
 
 def print_results(counts):
     """集計結果をターミナルに表形式で表示する"""
-    print("{:<20} {:<12} {:<10}".format("Author ID", "Date", "Messages"))
-    print("-" * 45)
-    for author_id, daily_counts in sorted(counts.items()):
+    print("{:<35} {:<12} {:<10}".format("Discord User", "Date", "Messages"))
+    print("-" * 60)
+    for author_name, daily_counts in sorted(counts.items()):
         for date, count in sorted(daily_counts.items()):
-            print("{:<20} {:<12} {:<10}".format(author_id, date, count))
+            print("{:<35} {:<12} {:<10}".format(author_name, date, count))
 
-def save_results_to_csv(counts):
+def save_results_to_csv(counts, output_filename):
     """集計結果をCSVファイルに出力する"""
-    with open("messages_per_user_per_day.csv", "w", newline="", encoding="utf-8") as f:
+    with open(output_filename, "w", newline="", encoding="utf-8") as f:
         writer = csv.writer(f)
-        writer.writerow(["author_id", "date", "message_count"])
-        for author_id, daily_counts in sorted(counts.items()):
+        writer.writerow(["discord_user", "date", "message_count"])
+        for author_name, daily_counts in sorted(counts.items()):
             for date, count in sorted(daily_counts.items()):
-                writer.writerow([author_id, date, count])
+                writer.writerow([author_name, date, count])
 
 @client.event
 async def on_ready():
@@ -65,11 +72,13 @@ async def on_ready():
     # コマンドライン引数をパース
     parser = argparse.ArgumentParser(description="Discordのメッセージ投稿数を集計します。")
     parser.add_argument("--days", type=int, default=7, help="集計対象の過去日数を指定します（デフォルト: 7）")
+    parser.add_argument("--keyword", type=str, help="集計対象のキーワードを指定します。")
+    parser.add_argument("--output", type=str, default="messages_per_user_per_day.csv", help="出力するCSVファイル名を指定します（デフォルト: messages_per_user_per_day.csv）") # 出力ファイル名引数を追加
     args = parser.parse_args()
 
     # チャンネルオブジェクトを取得
     if not CHANNEL_ID:
-        print(f"Error: CHANNEL_IDが.envファイルに設定されていません。")
+        print("Error: CHANNEL_IDが.envファイルに設定されていません。")
         await client.close()
         return
         
@@ -80,10 +89,10 @@ async def on_ready():
         return
 
     print(f"Fetching messages from channel: {channel.name}...")
-    messages = await fetch_messages(channel, args.days)
+    messages = await fetch_messages(channel, args.days, args.keyword)
     
     if not messages:
-        print("No messages found in the specified period.")
+        print("No messages found in the specified period or with the given keyword.")
         await client.close()
         return
 
@@ -92,8 +101,8 @@ async def on_ready():
     print("\n--- Message Counts ---")
     print_results(counts)
 
-    save_results_to_csv(counts)
-    print("\nResults saved to messages_per_user_per_day.csv")
+    save_results_to_csv(counts, args.output)
+    print(f"\nResults saved to {args.output}")
 
     await client.close()
 
