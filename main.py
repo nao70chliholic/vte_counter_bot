@@ -135,16 +135,15 @@ async def count_vte(interaction: discord.Interaction, days: int = None, start_da
     print("Response sent.")
 
 
-@client.tree.command(name="count_vte_all", description="【管理者用】指定期間の全ユーザーの #VTE 投稿数を集計します。")
+@client.tree.command(name="count_vte_all", description="指定期間の全ユーザーの #VTE 投稿数を日別に集計します。")
 @app_commands.describe(
     days="過去何日分を集計するか（デフォルト: 7）",
     start_date="開始日 (YYYY-MM-DD)",
     end_date="終了日 (YYYY-MM-DD)"
 )
-@app_commands.check(is_admin)
 async def count_vte_all(interaction: discord.Interaction, days: int = None, start_date: str = None, end_date: str = None):
-    """【管理者用】全ユーザーの#VTE投稿数をカウントし、CSVで出力する"""
-    print(f"Admin command /count_vte_all received from {interaction.user}")
+    """【全員用】全ユーザーの#VTE投稿数を日別にカウントし、CSVで出力する"""
+    print(f"Command /count_vte_all received from {interaction.user}")
     await interaction.response.defer(thinking=True)
 
     channel = client.get_channel(CHANNEL_ID)
@@ -180,42 +179,39 @@ async def count_vte_all(interaction: discord.Interaction, days: int = None, star
         return
 
     # メッセージ履歴の取得とカウント
-    user_counts = {}
+    user_day_counts = {}
     async for message in channel.history(limit=None, after=start_dt, before=end_dt):
         if "#VTE" in message.content:
             user_name = message.author.display_name
-            if user_name not in user_counts:
-                user_counts[user_name] = 0
-            user_counts[user_name] += 1
+            post_date = message.created_at.astimezone(jst).strftime('%Y-%m-%d')
+            
+            if (user_name, post_date) not in user_day_counts:
+                user_day_counts[(user_name, post_date)] = 0
+            user_day_counts[(user_name, post_date)] += 1
 
     # CSVファイルを作成
     output = io.StringIO()
     writer = csv.writer(output)
-    writer.writerow(["User", "Count"])
-    for user, count in user_counts.items():
-        writer.writerow([user, count])
+    writer.writerow(["User", "Date", "Count"])
+    
+    # ユーザー名、日付でソート
+    sorted_counts = sorted(user_day_counts.items(), key=lambda item: (item[0][0], item[0][1]))
+
+    for (user, date), count in sorted_counts:
+        writer.writerow([user, date, count])
     
     output.seek(0)
     
     # 結果をファイルとして送信
     embed = discord.Embed(
-        title="全ユーザーの #VTE 投稿数（管理者用）",
+        title="全ユーザーの #VTE 投稿数（日別）",
         description=f"集計期間: {display_period}",
         color=discord.Color.green()
     )
     await interaction.followup.send(
         embed=embed,
-        file=discord.File(output, "messages_per_user.csv")
+        file=discord.File(output, "messages_per_user_per_day.csv")
     )
-
-@count_vte_all.error
-async def count_vte_all_error(interaction: discord.Interaction, error: app_commands.AppCommandError):
-    """管理者コマンドのエラーハンドリング"""
-    if isinstance(error, app_commands.CheckFailure):
-        await interaction.response.send_message("このコマンドは管理者のみが実行できます。", ephemeral=True)
-    else:
-        await interaction.response.send_message("コマンドの実行中にエラーが発生しました。", ephemeral=True)
-        print(f"Error in /count_vte_all: {error}")
 
 def main():
     """メイン処理"""
