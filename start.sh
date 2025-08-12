@@ -18,7 +18,9 @@ screen -d -m -S $SESSION_NAME
 # 仮想環境の有効化と Python スクリプトの実行コマンドを送信
 screen -S $SESSION_NAME -X stuff "source venv/bin/activate
 "
-screen -S $SESSION_NAME -X stuff "python3 main.py
+screen -S $SESSION_NAME -X stuff "unset DISCORD_BOT_TOKEN
+"
+screen -S $SESSION_NAME -X stuff "python3 main.py > bot.log 2>&1
 "
 
 echo "'$SESSION_NAME' セッションでアプリケーションを起動しました。"
